@@ -1,0 +1,43 @@
+{
+    "name": "TaskFlow Focus",
+    "short_name": "TaskFlow",
+    "description": "Control de rutina diaria con cronómetro y seguimiento en Google Sheets",
+    "start_url": "./",
+    "display": "standalone",
+    "background_color": "#0d0f12",
+    "theme_color": "#0d0f12",
+    "orientation": "any",
+    "lang": "es",
+    "icons": [
+        {
+            "src": "https://placehold.co/192x192/4f9cf9/ffffff?text=TF&font=monospace",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "https://placehold.co/512x512/4f9cf9/ffffff?text=TF&font=monospace",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        }
+    ],
+    "screenshots": [],
+    "categories": ["productivity", "lifestyle"],
+    "shortcuts": [
+        {
+            "name": "Iniciar cronómetro",
+            "short_name": "Timer",
+            "description": "Abre directamente el cronómetro",
+            "url": "./?view=timer",
+            "icons": [{ "src": "https://placehold.co/96x96/34d399/ffffff?text=▶&font=monospace", "sizes": "96x96" }]
+        },
+        {
+            "name": "Ver historial",
+            "short_name": "Historial",
+            "description": "Abre el historial de sesiones",
+            "url": "./?view=history",
+            "icons": [{ "src": "https://placehold.co/96x96/4f9cf9/ffffff?text=≡&font=monospace", "sizes": "96x96" }]
+        }
+    ]
+}

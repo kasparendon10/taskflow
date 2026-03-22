@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+    <meta name="theme-color" content="#0d0f12">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="TaskFlow">
+    <meta name="description" content="Control de rutina diaria con cronómetro y seguimiento en Google Sheets">
+
+    <title>TaskFlow Focus</title>
+
+    <!-- PWA -->
+    <link rel="manifest" href="./manifest.json">
+    <!-- Icono Apple (fallback) -->
+    <link rel="apple-touch-icon" href="https://placehold.co/192x192/4f9cf9/ffffff?text=TF&font=monospace">
+
+    <!-- Fuentes -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="styles (1).css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+    <!-- ===== MODALES ===== -->
+    <div id="taskManagerModal" class="modal-overlay" aria-hidden="true">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h2 class="modal-title">Gestionar Actividades</h2>
+                <button class="modal-close" id="closeTaskModal" aria-label="Cerrar">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="add-task-form">
+                    <div class="inline-form">
+                        <input type="text" id="newTaskInput" class="form-input" placeholder="Nombre de actividad…" maxlength="50">
+                        <input type="number" id="newTaskGoal" class="form-input form-input--sm" placeholder="Meta (min)" min="1" max="480">
+                        <button id="addTaskBtn" class="btn btn-accent">+ Agregar</button>
+                    </div>
+                    <p class="hint-text">Define el nombre y la meta diaria en minutos.</p>
+                </div>
+                <ul id="taskList" class="task-list"></ul>
+            </div>
+        </div>
+    </div>
+
+    <div id="sheetsModal" class="modal-overlay" aria-hidden="true">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h2 class="modal-title">Conectar Google Sheets</h2>
+                <button class="modal-close" id="closeSheetsModal" aria-label="Cerrar">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="modal-desc">Pega la URL de tu Google Apps Script desplegado como Aplicación Web.</p>
+                <div class="form-group">
+                    <label class="form-label">URL del Apps Script</label>
+                    <input type="url" id="sheetsUrlInput" class="form-input" placeholder="https://script.google.com/macros/s/.../exec">
+                </div>
+                <button id="saveSheetsUrl" class="btn btn-accent" style="width:100%;margin-top:0.5rem">Guardar y sincronizar</button>
+                <div id="sheetsTestResult" class="test-result" style="display:none"></div>
+                <div class="sheets-info">
+                    <p class="hint-text">Al guardar, la app descargará automáticamente todos tus registros de Sheets. Las sesiones guardadas sin conexión se enviarán cuando haya internet.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== APP SHELL ===== -->
+    <div class="app-shell">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-icon">⏱</div>
+                <span class="brand-name">TaskFlow</span>
+            </div>
+            <nav class="sidebar-nav">
+                <button class="nav-item nav-item--active" data-view="timer">
+                    <span class="nav-icon">◉</span>
+                    <span class="nav-label">Cronómetro</span>
+                </button>
+                <button class="nav-item" data-view="history">
+                    <span class="nav-icon">≡</span>
+                    <span class="nav-label">Historial</span>
+                </button>
+                <button class="nav-item" id="openTaskModal">
+                    <span class="nav-icon">✎</span>
+                    <span class="nav-label">Actividades</span>
+                </button>
+                <button class="nav-item" id="openSheetsModal">
+                    <span class="nav-icon">⛁</span>
+                    <span class="nav-label">Sheets</span>
+                </button>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="connection-badge" id="sidebarConnectionBadge">
+                    <span class="dot dot--red"></span>
+                    <span>Sin conectar</span>
+                </div>
+                <span id="pendingSyncBadge" class="pending-badge" style="display:none"></span>
+            </div>
+        </aside>
+
+        <!-- CONTENIDO -->
+        <div class="main-wrapper">
+
+            <!-- TOPBAR MOBILE -->
+            <header class="topbar">
+                <div class="topbar-brand">⏱ TaskFlow</div>
+                <div class="topbar-actions">
+                    <button class="icon-btn" id="openTaskModalMobile" aria-label="Actividades">✎</button>
+                    <button class="icon-btn" id="openSheetsModalMobile" aria-label="Sheets">⛁</button>
+                </div>
+            </header>
+
+            <!-- VISTA: CRONÓMETRO -->
+            <main class="view view--active" id="view-timer">
+                <div class="view-grid">
+
+                    <div class="col-left">
+                        <div class="card timer-card">
+                            <div class="task-selector">
+                                <label class="form-label">Actividad actual</label>
+                                <div class="select-wrapper">
+                                    <select id="taskSelect" class="form-select"></select>
+                                    <span class="select-arrow">▾</span>
+                                </div>
+                            </div>
+                            <div class="timer-display">
+                                <span id="hours">00</span>
+                                <span class="separator">:</span>
+                                <span id="minutes">00</span>
+                                <span class="separator">:</span>
+                                <span id="seconds">00</span>
+                            </div>
+                            <div class="timer-ms">.<span id="milliseconds">00</span></div>
+                            <div class="session-progress-bar">
+                                <div class="session-progress-fill" id="sessionProgressFill"></div>
+                            </div>
+                            <p class="session-progress-label" id="sessionProgressLabel">Sesión en curso</p>
+                            <div class="timer-controls">
+                                <button id="startBtn" class="btn btn-start">
+                                    <span class="btn-icon">▶</span> Empezar
+                                </button>
+                                <button id="pauseBtn" class="btn btn-pause" disabled>
+                                    <span class="btn-icon">⏸</span> Pausar
+                                </button>
+                                <button id="resetBtn" class="btn btn-reset" disabled>
+                                    <span class="btn-icon">↺</span> Reset
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="card notes-card">
+                            <label class="form-label" for="taskNotes">Notas de sesión</label>
+                            <textarea id="taskNotes" class="form-textarea" placeholder="¿Qué trabajaste hoy?…"></textarea>
+                            <button id="saveBtn" class="btn btn-save" disabled>
+                                💾 Guardar en Google Sheets
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="col-right">
+                        <div class="card goal-card">
+                            <div class="goal-header">
+                                <div>
+                                    <p class="card-label">Meta diaria</p>
+                                    <h3 class="goal-task-name" id="currentTaskTitle">—</h3>
+                                </div>
+                                <div class="progress-ring-wrap">
+                                    <svg viewBox="0 0 36 36" class="progress-ring">
+                                        <circle class="ring-bg"   cx="18" cy="18" r="15.9"/>
+                                        <circle class="ring-fill" cx="18" cy="18" r="15.9"
+                                            id="progressCircle" stroke-dasharray="0 100" stroke-dashoffset="25"/>
+                                    </svg>
+                                    <span class="ring-pct" id="percentageCompleted">0%</span>
+                                </div>
+                            </div>
+                            <div class="goal-stats">
+                                <div class="stat-chip">
+                                    <span class="stat-value" id="minutesCompleted">0</span>
+                                    <span class="stat-label">min hoy</span>
+                                </div>
+                                <div class="stat-divider">/</div>
+                                <div class="stat-chip">
+                                    <span class="stat-value" id="minutesGoal">60</span>
+                                    <span class="stat-label">meta</span>
+                                </div>
+                                <div class="stat-chip stat-chip--streak">
+                                    <span class="stat-value" id="streakDays">0</span>
+                                    <span class="stat-label">⚡ racha</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card chart-card">
+                            <div class="chart-header">
+                                <p class="card-label">Esta semana</p>
+                                <div class="chart-legend">
+                                    <div class="legend-dot"></div>
+                                    <span id="chartTaskLabel">Minutos</span>
+                                </div>
+                            </div>
+                            <div class="chart-container">
+                                <canvas id="weeklyChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="card summary-card">
+                            <p class="card-label">Resumen de hoy</p>
+                            <ul id="todaySummary" class="summary-list">
+                                <li class="summary-empty">Sin registros hoy</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- VISTA: HISTORIAL -->
+            <main class="view" id="view-history">
+                <div class="view-inner">
+                    <div class="view-head">
+                        <h2 class="view-title">Historial de sesiones</h2>
+                        <button class="btn btn-ghost" id="exportCsvBtn">↓ Exportar CSV</button>
+                    </div>
+                    <div class="card">
+                        <div class="table-wrap">
+                            <table class="history-table">
+                                <thead>
+                                    <tr>
+                                        <th>Fecha</th>
+                                        <th>Actividad</th>
+                                        <th>Minutos</th>
+                                        <th>Notas</th>
+                                        <th title="Estado de sincronización con Sheets">Sync</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="historyTableBody">
+                                    <tr><td colspan="5" class="empty-row">Sin registros aún</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- BOTTOM NAV MOBILE -->
+            <nav class="bottom-nav" aria-label="Navegación">
+                <button class="bottom-nav-item bottom-nav-item--active" data-view="timer">
+                    <span>◉</span><span>Timer</span>
+                </button>
+                <button class="bottom-nav-item" data-view="history">
+                    <span>≡</span><span>Historial</span>
+                </button>
+            </nav>
+
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
