@@ -37,11 +37,7 @@ const VOICE = {
         this.spoken.add(100);
         this.say('¡Muy bien! ¡Lo lograste por hoy! Te veo mañana. ¡Nunca toques la campana!');
     }
-    },
-    reset() {
-        this.spoken.clear();
-        window.speechSynthesis && window.speechSynthesis.cancel();
-    }
+},
 };
 'use strict';
 
