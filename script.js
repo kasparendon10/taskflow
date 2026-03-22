@@ -4,7 +4,45 @@
    + Cola offline: guarda cuando no hay red y sincroniza al volver
    + PWA: prompt de instalación
    ============================================================ */
+// ============================================================
+//  VOZ MOTIVACIONAL
+// ============================================================
+const VOICE = {
+    spoken: new Set(), // evita repetir el mismo mensaje
 
+    say(text) {
+        if (!window.speechSynthesis) return;
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(text);
+        utt.lang  = 'es-ES';
+        utt.rate  = 0.95;
+        utt.pitch = 1.1;
+        // Preferir voz en español si está disponible
+        const voices = window.speechSynthesis.getVoices();
+        const es = voices.find(v => v.lang.startsWith('es'));
+        if (es) utt.voice = es;
+        window.speechSynthesis.speak(utt);
+    },
+
+    check(pct, taskGoalMin) {
+    if (pct > 0 && pct < 2 && !this.spoken.has(0)) {
+        this.spoken.add(0);
+        this.say('¡Iniciamos! ¡Vamos con toda!');
+    }
+    if (pct >= 50 && pct < 55 && !this.spoken.has(50)) {
+        this.spoken.add(50);
+        this.say('¡Vamos, tú puedes! ¡Solo falta la mitad! ¡No toques la campana!');
+    }
+    if (pct >= 100 && !this.spoken.has(100)) {
+        this.spoken.add(100);
+        this.say('¡Muy bien! ¡Lo lograste por hoy! Te veo mañana. ¡Nunca toques la campana!');
+    }
+    },
+    reset() {
+        this.spoken.clear();
+        window.speechSynthesis && window.speechSynthesis.cancel();
+    }
+};
 'use strict';
 
 // ============================================================
@@ -333,6 +371,7 @@ function updateTimerDisplay() {
     const task   = STATE.tasks.find(t => t.name===taskSelect.value);
     const goalMs = (task ? task.goalMin : 60) * 60000;
     const pct    = Math.min(100, (STATE.timer.elapsedMs/goalMs)*100);
+    VOICE.check(pct, task ? task.goalMin : 60);
     sessionFill.style.width = pct+'%';
     const e = formatTime(STATE.timer.elapsedMs);
     sessionLabel.textContent = `${e.h?e.h+'h ':''} ${e.m}min ${e.s}s transcurridos`;
@@ -367,6 +406,7 @@ function resetTimer() {
     startBtn.innerHTML = '<span class="btn-icon">▶</span> Empezar';
     pauseBtn.disabled = true; resetBtn.disabled = true; saveBtn.disabled = true;
     taskSelect.disabled = false; taskNotes.value = '';
+    VOICE.reset();
 }
 
 function initTimerControls() {
