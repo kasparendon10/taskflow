@@ -1,66 +1,84 @@
+'use strict';
+ 
 /* ============================================================
-   TASKFLOW FOCUS — script.js  v2.0
-   + Sincronización real con Google Sheets (doGet)
-   + Cola offline: guarda cuando no hay red y sincroniza al volver
-   + PWA: prompt de instalación
+   TASKFLOW FOCUS — script.js  v2.1
+   + Voz motivacional corregida
+   + Sincronización Google Sheets
+   + Cola offline
+   + PWA
    ============================================================ */
+ 
 // ============================================================
 //  VOZ MOTIVACIONAL
 // ============================================================
 const VOICE = {
-    spoken: new Set(), // evita repetir el mismo mensaje
-
+    spoken: new Set(),
+ 
     say(text) {
         if (!window.speechSynthesis) return;
         window.speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(text);
-        utt.lang  = 'es-ES';
-        utt.rate  = 0.95;
-        utt.pitch = 1.1;
-        // Preferir voz en español si está disponible
-        const voices = window.speechSynthesis.getVoices();
-        const es = voices.find(v => v.lang.startsWith('es'));
-        if (es) utt.voice = es;
-        window.speechSynthesis.speak(utt);
+ 
+        const speak = () => {
+            const utt   = new SpeechSynthesisUtterance(text);
+            utt.lang    = 'es-ES';
+            utt.rate    = 0.95;
+            utt.pitch   = 1.1;
+            utt.volume  = 1;
+            const voices = window.speechSynthesis.getVoices();
+            const es     = voices.find(v => v.lang.startsWith('es'));
+            if (es) utt.voice = es;
+            window.speechSynthesis.speak(utt);
+        };
+ 
+        // Las voces pueden no estar listas aún — esperamos si es necesario
+        if (window.speechSynthesis.getVoices().length > 0) {
+            speak();
+        } else {
+            window.speechSynthesis.addEventListener('voiceschanged', speak, { once: true });
+        }
     },
-
-    check(pct, taskGoalMin) {
-    if (pct > 0 && pct < 2 && !this.spoken.has(0)) {
-        this.spoken.add(0);
-        this.say('¡Iniciamos! ¡Vamos con toda!');
+ 
+    check(pct) {
+        if (pct > 0 && pct < 2 && !this.spoken.has(0)) {
+            this.spoken.add(0);
+            this.say('¡Iniciamos! ¡Vamos con toda!');
+        }
+        if (pct >= 50 && pct < 55 && !this.spoken.has(50)) {
+            this.spoken.add(50);
+            this.say('¡Vamos, tú puedes! ¡Solo falta la mitad! ¡No toques la campana!');
+        }
+        if (pct >= 100 && !this.spoken.has(100)) {
+            this.spoken.add(100);
+            this.say('¡Muy bien! ¡Lo lograste por hoy! Te veo mañana. ¡Nunca toques la campana!');
+        }
+    },
+ 
+    reset() {
+        this.spoken.clear();
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
     }
-    if (pct >= 50 && pct < 55 && !this.spoken.has(50)) {
-        this.spoken.add(50);
-        this.say('¡Vamos, tú puedes! ¡Solo falta la mitad! ¡No toques la campana!');
-    }
-    if (pct >= 100 && !this.spoken.has(100)) {
-        this.spoken.add(100);
-        this.say('¡Muy bien! ¡Lo lograste por hoy! Te veo mañana. ¡Nunca toques la campana!');
-    }
-},
 };
-'use strict';
-
+ 
 // ============================================================
 //  ESTADO GLOBAL
 // ============================================================
 const STATE = {
     timer: { interval: null, startTime: 0, elapsedMs: 0, isRunning: false },
-    tasks:    [],   // [{ name, goalMin }]
-    sessions: [],   // [{ date, task, minutes, notes, synced }]
+    tasks:    [],
+    sessions: [],
     sheetsUrl: '',
     isSyncing: false,
     chart: null,
     deferredInstallPrompt: null,
 };
-
+ 
 // ============================================================
 //  PERSISTENCIA
 // ============================================================
 const LS = {
     load() {
-        STATE.tasks    = JSON.parse(localStorage.getItem('tf_tasks')    || '[]');
-        STATE.sessions = JSON.parse(localStorage.getItem('tf_sessions') || '[]');
+        STATE.tasks     = JSON.parse(localStorage.getItem('tf_tasks')    || '[]');
+        STATE.sessions  = JSON.parse(localStorage.getItem('tf_sessions') || '[]');
         STATE.sheetsUrl =            localStorage.getItem('tf_sheetsUrl') || '';
         if (STATE.tasks.length === 0) {
             STATE.tasks = [
@@ -75,63 +93,70 @@ const LS = {
     saveSessions() { localStorage.setItem('tf_sessions',  JSON.stringify(STATE.sessions)); },
     saveSheets()   { localStorage.setItem('tf_sheetsUrl', STATE.sheetsUrl);                },
 };
-
+ 
 // ============================================================
-//  SELECTORES DOM
+//  SELECTORES DOM  (dentro de DOMContentLoaded, ver abajo)
 // ============================================================
+let elHours, elMinutes, elSeconds, elMs;
+let startBtn, pauseBtn, resetBtn, saveBtn;
+let taskSelect, taskNotes;
+let currentTaskTitle, minutesCompleted, minutesGoal;
+let percentageCompleted, progressCircle, streakDays;
+let sessionFill, sessionLabel, historyTableBody, sidebarBadge;
+ 
+function initDOMRefs() {
+    elHours   = document.getElementById('hours');
+    elMinutes = document.getElementById('minutes');
+    elSeconds = document.getElementById('seconds');
+    elMs      = document.getElementById('milliseconds');
+    startBtn  = document.getElementById('startBtn');
+    pauseBtn  = document.getElementById('pauseBtn');
+    resetBtn  = document.getElementById('resetBtn');
+    saveBtn   = document.getElementById('saveBtn');
+ 
+    taskSelect          = document.getElementById('taskSelect');
+    taskNotes           = document.getElementById('taskNotes');
+    currentTaskTitle    = document.getElementById('currentTaskTitle');
+    minutesCompleted    = document.getElementById('minutesCompleted');
+    minutesGoal         = document.getElementById('minutesGoal');
+    percentageCompleted = document.getElementById('percentageCompleted');
+    progressCircle      = document.getElementById('progressCircle');
+    streakDays          = document.getElementById('streakDays');
+    sessionFill         = document.getElementById('sessionProgressFill');
+    sessionLabel        = document.getElementById('sessionProgressLabel');
+    historyTableBody    = document.getElementById('historyTableBody');
+    sidebarBadge        = document.getElementById('sidebarConnectionBadge');
+}
+ 
 const $  = id  => document.getElementById(id);
 const $$ = sel => document.querySelectorAll(sel);
-
-const elHours   = $('hours');
-const elMinutes = $('minutes');
-const elSeconds = $('seconds');
-const elMs      = $('milliseconds');
-const startBtn  = $('startBtn');
-const pauseBtn  = $('pauseBtn');
-const resetBtn  = $('resetBtn');
-const saveBtn   = $('saveBtn');
-
-const taskSelect          = $('taskSelect');
-const taskNotes           = $('taskNotes');
-const currentTaskTitle    = $('currentTaskTitle');
-const minutesCompleted    = $('minutesCompleted');
-const minutesGoal         = $('minutesGoal');
-const percentageCompleted = $('percentageCompleted');
-const progressCircle      = $('progressCircle');
-const streakDays          = $('streakDays');
-const sessionFill         = $('sessionProgressFill');
-const sessionLabel        = $('sessionProgressLabel');
-const historyTableBody    = $('historyTableBody');
-const sidebarBadge        = $('sidebarConnectionBadge');
-
+ 
 // ============================================================
 //  TOAST
 // ============================================================
 let toastContainer;
+ 
 function initToast() {
     toastContainer = document.createElement('div');
     toastContainer.className = 'toast-container';
     document.body.appendChild(toastContainer);
 }
+ 
 function showToast(msg, type = 'info', duration = 3200) {
     const t = document.createElement('div');
-    t.className = `toast ${type}`;
+    t.className   = `toast ${type}`;
     t.textContent = msg;
     toastContainer.appendChild(t);
     setTimeout(() => {
-        t.style.opacity = '0';
+        t.style.opacity    = '0';
         t.style.transition = 'opacity 0.3s';
         setTimeout(() => t.remove(), 320);
     }, duration);
 }
-
+ 
 // ============================================================
 //  SINCRONIZACIÓN CON GOOGLE SHEETS
 // ============================================================
-
-/**
- * Descarga sesiones de Sheets (doGet) y las fusiona con las locales.
- */
 async function syncFromSheets() {
     if (!STATE.sheetsUrl || STATE.isSyncing) return;
     STATE.isSyncing = true;
@@ -156,11 +181,7 @@ async function syncFromSheets() {
         STATE.isSyncing = false;
     }
 }
-
-/**
- * Fusiona registros de Sheets con los locales sin duplicar.
- * Clave: fecha (YYYY-MM-DD) + tarea + minutos.
- */
+ 
 function mergeSheetsSessions(sheetsData) {
     const existing = new Set(
         STATE.sessions.map(s => `${s.date.slice(0,10)}|${s.task}|${s.minutes}`)
@@ -181,15 +202,12 @@ function mergeSheetsSessions(sheetsData) {
     });
     if (added > 0) LS.saveSessions();
 }
-
-/**
- * Cola offline: reenvía sesiones que no llegaron a Sheets.
- */
+ 
 async function flushOfflineQueue() {
     if (!STATE.sheetsUrl || !navigator.onLine) return;
     const pending = STATE.sessions.filter(s => s.synced === false);
     if (!pending.length) return;
-
+ 
     showToast(`↑ Enviando ${pending.length} sesión(es) pendiente(s)…`, 'info', 4000);
     for (const s of pending) {
         try {
@@ -205,7 +223,7 @@ async function flushOfflineQueue() {
     updatePendingBadge();
     showToast('✓ Cola offline sincronizada', 'success');
 }
-
+ 
 function updateSyncUI(state) {
     if (!sidebarBadge) return;
     const map = {
@@ -218,12 +236,12 @@ function updateSyncUI(state) {
     const s = map[state] || map.disconnected;
     sidebarBadge.innerHTML = `<span class="dot ${s.dot}"></span><span>${s.label}</span>`;
 }
-
+ 
 function updateConnectionBadge() {
     if (!STATE.sheetsUrl) { updateSyncUI('disconnected'); return; }
     updateSyncUI(navigator.onLine ? 'ok' : 'offline');
 }
-
+ 
 // ============================================================
 //  NAVEGACIÓN
 // ============================================================
@@ -242,32 +260,32 @@ function initNav() {
         });
     });
 }
-
+ 
 // ============================================================
 //  MODALES
 // ============================================================
 function openModal(id)  { $(id).classList.add('open');    $(id).setAttribute('aria-hidden','false'); }
 function closeModal(id) { $(id).classList.remove('open'); $(id).setAttribute('aria-hidden','true');  }
-
+ 
 function initModals() {
     [$('openTaskModal'), $('openTaskModalMobile')].filter(Boolean)
         .forEach(b => b.addEventListener('click', () => { openModal('taskManagerModal'); renderTaskList(); }));
-
+ 
     [$('openSheetsModal'), $('openSheetsModalMobile')].filter(Boolean)
         .forEach(b => b.addEventListener('click', () => { openModal('sheetsModal'); $('sheetsUrlInput').value = STATE.sheetsUrl; }));
-
+ 
     $('closeTaskModal').addEventListener('click',   () => closeModal('taskManagerModal'));
     $('closeSheetsModal').addEventListener('click', () => closeModal('sheetsModal'));
-
+ 
     $$('.modal-overlay').forEach(o =>
         o.addEventListener('click', e => { if (e.target === o) closeModal(o.id); })
     );
-
+ 
     $('saveSheetsUrl').addEventListener('click', async () => {
         const url = $('sheetsUrlInput').value.trim();
         const res = $('sheetsTestResult');
         res.style.display = 'block';
-
+ 
         if (!url) {
             res.className = 'test-result error';
             res.textContent = '✗ URL vacía.';
@@ -289,7 +307,7 @@ function initModals() {
         updateConnectionBadge();
     });
 }
-
+ 
 // ============================================================
 //  GESTIÓN DE TAREAS
 // ============================================================
@@ -316,12 +334,12 @@ function renderTaskList() {
         })
     );
 }
-
+ 
 function initAddTask() {
     $('addTaskBtn').addEventListener('click', addTask);
     $('newTaskInput').addEventListener('keydown', e => { if (e.key==='Enter') addTask(); });
 }
-
+ 
 function addTask() {
     const nameEl = $('newTaskInput'), goalEl = $('newTaskGoal');
     const name   = nameEl.value.trim();
@@ -336,7 +354,7 @@ function addTask() {
     renderTaskList(); populateSelect(); updateDashboard();
     showToast(`"${name}" agregada`,'success');
 }
-
+ 
 function populateSelect() {
     const prev = taskSelect.value;
     taskSelect.innerHTML = '';
@@ -347,7 +365,7 @@ function populateSelect() {
     });
     if (prev && STATE.tasks.find(t => t.name===prev)) taskSelect.value = prev;
 }
-
+ 
 // ============================================================
 //  CRONÓMETRO
 // ============================================================
@@ -355,7 +373,7 @@ function formatTime(ms) {
     const tot = Math.floor(ms/1000);
     return { h: Math.floor(tot/3600), m: Math.floor((tot%3600)/60), s: tot%60, cs: Math.floor((ms%1000)/10) };
 }
-
+ 
 function updateTimerDisplay() {
     STATE.timer.elapsedMs = Date.now() - STATE.timer.startTime;
     const { h, m, s, cs } = formatTime(STATE.timer.elapsedMs);
@@ -363,48 +381,57 @@ function updateTimerDisplay() {
     elMinutes.textContent = m .toString().padStart(2,'0');
     elSeconds.textContent = s .toString().padStart(2,'0');
     elMs.textContent      = cs.toString().padStart(2,'0');
-
+ 
     const task   = STATE.tasks.find(t => t.name===taskSelect.value);
     const goalMs = (task ? task.goalMin : 60) * 60000;
-    const pct    = Math.min(100, (STATE.timer.elapsedMs/goalMs)*100);
-    VOICE.check(pct, task ? task.goalMin : 60);
-    sessionFill.style.width = pct+'%';
+    const pct    = Math.min(100, (STATE.timer.elapsedMs / goalMs) * 100);
+ 
+    // ← VOZ: revisar hitos
+    VOICE.check(pct);
+ 
+    sessionFill.style.width = pct + '%';
     const e = formatTime(STATE.timer.elapsedMs);
-    sessionLabel.textContent = `${e.h?e.h+'h ':''} ${e.m}min ${e.s}s transcurridos`;
+    sessionLabel.textContent = `${e.h ? e.h+'h ' : ''}${e.m}min ${e.s}s transcurridos`;
 }
-
+ 
 function startTimer() {
     if (STATE.timer.isRunning) return;
     STATE.timer.isRunning = true;
     STATE.timer.startTime = Date.now() - STATE.timer.elapsedMs;
     STATE.timer.interval  = setInterval(updateTimerDisplay, 50);
-    startBtn.disabled = true; pauseBtn.disabled = false;
-    resetBtn.disabled = false; saveBtn.disabled = true;
+    startBtn.disabled   = true;
+    pauseBtn.disabled   = false;
+    resetBtn.disabled   = false;
+    saveBtn.disabled    = true;
     taskSelect.disabled = true;
-    startBtn.innerHTML = '<span class="btn-icon">▶</span> Reanudar';
+    startBtn.innerHTML  = '<span class="btn-icon">▶</span> Reanudar';
 }
-
+ 
 function pauseTimer() {
     if (!STATE.timer.isRunning) return;
     STATE.timer.isRunning = false;
     clearInterval(STATE.timer.interval);
-    startBtn.disabled = false; pauseBtn.disabled = true;
+    startBtn.disabled = false;
+    pauseBtn.disabled = true;
     saveBtn.disabled  = STATE.timer.elapsedMs < 60000;
 }
-
+ 
 function resetTimer() {
     clearInterval(STATE.timer.interval);
-    Object.assign(STATE.timer, { isRunning:false, elapsedMs:0 });
-    [elHours,elMinutes,elSeconds,elMs].forEach(el => el.textContent='00');
-    sessionFill.style.width  = '0%';
-    sessionLabel.textContent = 'Sesión en curso';
-    startBtn.disabled = false;
-    startBtn.innerHTML = '<span class="btn-icon">▶</span> Empezar';
-    pauseBtn.disabled = true; resetBtn.disabled = true; saveBtn.disabled = true;
-    taskSelect.disabled = false; taskNotes.value = '';
+    Object.assign(STATE.timer, { isRunning: false, elapsedMs: 0 });
+    [elHours, elMinutes, elSeconds, elMs].forEach(el => el.textContent = '00');
+    sessionFill.style.width   = '0%';
+    sessionLabel.textContent  = 'Sesión en curso';
+    startBtn.disabled         = false;
+    startBtn.innerHTML        = '<span class="btn-icon">▶</span> Empezar';
+    pauseBtn.disabled         = true;
+    resetBtn.disabled         = true;
+    saveBtn.disabled          = true;
+    taskSelect.disabled       = false;
+    taskNotes.value           = '';
     VOICE.reset();
 }
-
+ 
 function initTimerControls() {
     startBtn.addEventListener('click', startTimer);
     pauseBtn.addEventListener('click', pauseTimer);
@@ -412,36 +439,36 @@ function initTimerControls() {
     saveBtn.addEventListener('click',  guardarSesion);
     taskSelect.addEventListener('change', updateDashboard);
 }
-
+ 
 // ============================================================
-//  GUARDAR SESIÓN (con cola offline)
+//  GUARDAR SESIÓN
 // ============================================================
 async function guardarSesion() {
     if (STATE.timer.elapsedMs < 60000) {
         showToast('La sesión debe durar al menos 1 minuto','error'); return;
     }
-    const minutos  = Math.floor(STATE.timer.elapsedMs/60000);
+    const minutos  = Math.floor(STATE.timer.elapsedMs / 60000);
     const taskName = taskSelect.value;
     const notes    = taskNotes.value.trim();
     const fecha    = new Date().toISOString();
-
-    const session = { date:fecha, task:taskName, minutes:minutos, notes, synced: !STATE.sheetsUrl };
+ 
+    const session = { date: fecha, task: taskName, minutes: minutos, notes, synced: !STATE.sheetsUrl };
     STATE.sessions.push(session);
     LS.saveSessions();
     updateDashboard();
-
+ 
     saveBtn.disabled    = true;
     saveBtn.textContent = '⏳ Guardando…';
-
+ 
     if (STATE.sheetsUrl) {
         if (!navigator.onLine) {
             showToast('Sin conexión — se enviará a Sheets al reconectar','info',4500);
         } else {
             try {
                 await fetch(STATE.sheetsUrl, {
-                    method:'POST', mode:'no-cors',
-                    headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify({ tarea:taskName, minutos, nota:notes }),
+                    method: 'POST', mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tarea: taskName, minutos, nota: notes }),
                 });
                 session.synced = true;
                 LS.saveSessions();
@@ -454,70 +481,73 @@ async function guardarSesion() {
     } else {
         showToast(`✓ ${minutos} min de "${taskName}" guardados localmente`,'success',3500);
     }
-
+ 
     resetTimer();
     renderHistoryTable();
     updatePendingBadge();
 }
-
+ 
 // ============================================================
 //  DASHBOARD
 // ============================================================
 function getTodayStr() { return new Date().toISOString().slice(0,10); }
-
+ 
 function getMinutesToday(taskName) {
     const today = getTodayStr();
-    return STATE.sessions.filter(s => s.task===taskName && s.date.startsWith(today))
-                         .reduce((a,s) => a+s.minutes, 0);
+    return STATE.sessions
+        .filter(s => s.task===taskName && s.date.startsWith(today))
+        .reduce((a,s) => a + s.minutes, 0);
 }
-
+ 
 function calcStreak(taskName) {
     const task = STATE.tasks.find(t => t.name===taskName);
     if (!task) return 0;
-    let streak=0, d=new Date();
-    for (let i=0; i<365; i++) {
+    let streak = 0, d = new Date();
+    for (let i = 0; i < 365; i++) {
         const ds   = d.toISOString().slice(0,10);
-        const mins = STATE.sessions.filter(s => s.task===taskName && s.date.startsWith(ds))
-                                   .reduce((a,b) => a+b.minutes, 0);
+        const mins = STATE.sessions
+            .filter(s => s.task===taskName && s.date.startsWith(ds))
+            .reduce((a,b) => a + b.minutes, 0);
         if (mins >= task.goalMin) streak++;
         else if (i > 0) break;
-        d.setDate(d.getDate()-1);
+        d.setDate(d.getDate() - 1);
     }
     return streak;
 }
-
+ 
 function updateDashboard() {
     const taskName = taskSelect.value;
     const task     = STATE.tasks.find(t => t.name===taskName);
     if (!task) return;
-
+ 
     const done   = getMinutesToday(taskName);
-    const pct    = Math.min(100, Math.round((done/task.goalMin)*100));
+    const pct    = Math.min(100, Math.round((done / task.goalMin) * 100));
     const streak = calcStreak(taskName);
-
+ 
     currentTaskTitle.textContent    = taskName;
     minutesCompleted.textContent    = done;
     minutesGoal.textContent         = task.goalMin;
-    percentageCompleted.textContent = pct+'%';
+    percentageCompleted.textContent = pct + '%';
     streakDays.textContent          = streak;
-
-    const circ = 2*Math.PI*15.9;
-    progressCircle.setAttribute('stroke-dasharray',`${(pct/100)*circ} ${circ}`);
-    progressCircle.style.stroke = pct>=100 ? 'var(--green)' : 'var(--accent)';
-
+ 
+    const circ = 2 * Math.PI * 15.9;
+    progressCircle.setAttribute('stroke-dasharray', `${(pct/100)*circ} ${circ}`);
+    progressCircle.style.stroke = pct >= 100 ? 'var(--green)' : 'var(--accent)';
+ 
     updateChart(taskName);
     updateTodaySummary();
     updatePendingBadge();
 }
-
+ 
 function updateTodaySummary() {
     const today = getTodayStr(), ul = $('todaySummary');
     const grouped = {};
-    STATE.sessions.filter(s => s.date.startsWith(today))
-                  .forEach(s => { grouped[s.task]=(grouped[s.task]||0)+s.minutes; });
+    STATE.sessions
+        .filter(s => s.date.startsWith(today))
+        .forEach(s => { grouped[s.task] = (grouped[s.task]||0) + s.minutes; });
     const entries = Object.entries(grouped);
     ul.innerHTML = entries.length
-        ? entries.map(([n,m])=>`
+        ? entries.map(([n,m]) => `
             <li class="summary-item">
                 <span class="summary-dot"></span>
                 <span class="summary-task">${escHtml(n)}</span>
@@ -525,78 +555,79 @@ function updateTodaySummary() {
             </li>`).join('')
         : '<li class="summary-empty">Sin registros hoy</li>';
 }
-
+ 
 function updatePendingBadge() {
     const pending = STATE.sessions.filter(s => s.synced===false).length;
     const el = $('pendingSyncBadge');
     if (!el) return;
-    el.textContent  = pending>0 ? `${pending} pendiente${pending>1?'s':''}` : '';
-    el.style.display = pending>0 ? 'inline-block' : 'none';
+    el.textContent   = pending > 0 ? `${pending} pendiente${pending>1?'s':''}` : '';
+    el.style.display = pending > 0 ? 'inline-block' : 'none';
 }
-
+ 
 // ============================================================
 //  GRÁFICA SEMANAL
 // ============================================================
 function getWeekData(taskName) {
-    const dias=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'], data=[], labels=[];
-    for (let i=6; i>=0; i--) {
-        const d=new Date(); d.setDate(d.getDate()-i);
-        const ds=d.toISOString().slice(0,10);
-        data.push(STATE.sessions.filter(s=>s.task===taskName&&s.date.startsWith(ds))
-                                .reduce((a,b)=>a+b.minutes,0));
+    const dias = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
+    const data = [], labels = [];
+    for (let i = 6; i >= 0; i--) {
+        const d  = new Date(); d.setDate(d.getDate() - i);
+        const ds = d.toISOString().slice(0,10);
+        data.push(STATE.sessions
+            .filter(s => s.task===taskName && s.date.startsWith(ds))
+            .reduce((a,b) => a + b.minutes, 0));
         labels.push(dias[d.getDay()]);
     }
-    return {data,labels};
+    return { data, labels };
 }
-
+ 
 function updateChart(taskName) {
-    const {data,labels} = getWeekData(taskName);
+    const { data, labels } = getWeekData(taskName);
     $('chartTaskLabel').textContent = taskName;
     if (!STATE.chart) {
-        Chart.defaults.color='#5c6470';
-        Chart.defaults.font.family="'DM Sans', sans-serif";
-        STATE.chart = new Chart($('weeklyChart').getContext('2d'),{
-            type:'bar',
-            data:{ labels, datasets:[{
-                label:'Minutos', data,
-                backgroundColor: ctx=>(ctx.parsed?.y>0)?'rgba(79,156,249,0.75)':'rgba(79,156,249,0.15)',
-                hoverBackgroundColor:'#6ab0ff', borderRadius:5, borderSkipped:false,
+        Chart.defaults.color       = '#5c6470';
+        Chart.defaults.font.family = "'DM Sans', sans-serif";
+        STATE.chart = new Chart($('weeklyChart').getContext('2d'), {
+            type: 'bar',
+            data: { labels, datasets: [{ label: 'Minutos', data,
+                backgroundColor:      ctx => (ctx.parsed?.y > 0) ? 'rgba(79,156,249,0.75)' : 'rgba(79,156,249,0.15)',
+                hoverBackgroundColor: '#6ab0ff', borderRadius: 5, borderSkipped: false,
             }]},
-            options:{
-                responsive:true, maintainAspectRatio:false,
-                plugins:{ legend:{display:false}, tooltip:{
-                    backgroundColor:'#1a1d24', titleColor:'#f0f2f5', bodyColor:'#f0f2f5',
-                    borderColor:'#252930', borderWidth:1, displayColors:false,
-                    callbacks:{label:c=>`${c.parsed.y} min`},
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: {
+                    backgroundColor: '#1a1d24', titleColor: '#f0f2f5', bodyColor: '#f0f2f5',
+                    borderColor: '#252930', borderWidth: 1, displayColors: false,
+                    callbacks: { label: c => `${c.parsed.y} min` },
                 }},
-                scales:{
-                    x:{grid:{display:false}, ticks:{font:{size:11}}},
-                    y:{beginAtZero:true, border:{dash:[4,4]}, grid:{color:'#252930'}, ticks:{stepSize:20,font:{size:11}}},
+                scales: {
+                    x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+                    y: { beginAtZero: true, border: { dash: [4,4] }, grid: { color: '#252930' }, ticks: { stepSize: 20, font: { size: 11 } } },
                 },
             },
         });
     } else {
-        STATE.chart.data.labels=labels;
-        STATE.chart.data.datasets[0].data=data;
+        STATE.chart.data.labels           = labels;
+        STATE.chart.data.datasets[0].data = data;
         STATE.chart.update();
     }
 }
-
+ 
 // ============================================================
 //  HISTORIAL
 // ============================================================
 function renderHistoryTable() {
     if (!historyTableBody) return;
-    const sorted = [...STATE.sessions].sort((a,b)=>new Date(b.date)-new Date(a.date));
+    const sorted = [...STATE.sessions].sort((a,b) => new Date(b.date) - new Date(a.date));
     if (!sorted.length) {
-        historyTableBody.innerHTML='<tr><td colspan="5" class="empty-row">Sin registros aún</td></tr>';
+        historyTableBody.innerHTML = '<tr><td colspan="5" class="empty-row">Sin registros aún</td></tr>';
         return;
     }
     historyTableBody.innerHTML = sorted.map(s => {
-        const fecha  = new Date(s.date).toLocaleDateString('es-CO',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
-        const syncEl = s.synced===false
+        const fecha  = new Date(s.date).toLocaleDateString('es-CO', { weekday:'short', day:'numeric', month:'short', year:'numeric' });
+        const syncEl = s.synced === false
             ? '<span class="sync-pending" title="Pendiente de enviar">⏳</span>'
-            : '<span class="sync-ok"      title="Sincronizado">✓</span>';
+            : '<span class="sync-ok" title="Sincronizado">✓</span>';
         return `<tr>
             <td>${fecha}</td>
             <td>${escHtml(s.task)}</td>
@@ -606,24 +637,26 @@ function renderHistoryTable() {
         </tr>`;
     }).join('');
 }
-
+ 
 // ============================================================
 //  EXPORTAR CSV
 // ============================================================
 function exportCSV() {
     if (!STATE.sessions.length) { showToast('No hay registros para exportar','error'); return; }
     const header = 'Fecha,Actividad,Minutos,Notas,Sincronizado\n';
-    const rows   = STATE.sessions.map(s=>
+    const rows   = STATE.sessions.map(s =>
         `"${new Date(s.date).toLocaleString('es-CO')}","${s.task}","${s.minutes}","${(s.notes||'').replace(/"/g,'""')}","${s.synced!==false}"`
     ).join('\n');
-    const blob = new Blob(['\uFEFF'+header+rows],{type:'text/csv;charset=utf-8;'});
-    const a    = Object.assign(document.createElement('a'),{href:URL.createObjectURL(blob),download:`taskflow-${getTodayStr()}.csv`});
+    const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
+    const a    = Object.assign(document.createElement('a'), {
+        href: URL.createObjectURL(blob), download: `taskflow-${getTodayStr()}.csv`
+    });
     a.click(); URL.revokeObjectURL(a.href);
     showToast('CSV descargado','success');
 }
-
+ 
 // ============================================================
-//  PWA — INSTALL PROMPT
+//  PWA
 // ============================================================
 function initPWA() {
     if ('serviceWorker' in navigator) {
@@ -642,12 +675,12 @@ function initPWA() {
         STATE.deferredInstallPrompt = null;
     });
 }
-
+ 
 function showInstallBanner() {
-    if ($('installBanner')) { $('installBanner').style.display='flex'; return; }
+    if ($('installBanner')) { $('installBanner').style.display = 'flex'; return; }
     const banner = document.createElement('div');
-    banner.id='installBanner'; banner.className='install-banner';
-    banner.innerHTML=`
+    banner.id = 'installBanner'; banner.className = 'install-banner';
+    banner.innerHTML = `
         <span class="install-text">📲 Instala TaskFlow en tu pantalla de inicio</span>
         <div class="install-actions">
             <button id="installBtn" class="btn btn-accent btn--sm">Instalar</button>
@@ -657,17 +690,17 @@ function showInstallBanner() {
     $('installBtn').addEventListener('click', async () => {
         if (!STATE.deferredInstallPrompt) return;
         STATE.deferredInstallPrompt.prompt();
-        const {outcome} = await STATE.deferredInstallPrompt.userChoice;
-        if (outcome==='accepted') hideInstallBanner();
-        STATE.deferredInstallPrompt=null;
+        const { outcome } = await STATE.deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') hideInstallBanner();
+        STATE.deferredInstallPrompt = null;
     });
     $('dismissBtn').addEventListener('click', hideInstallBanner);
 }
-
+ 
 function hideInstallBanner() {
-    const b=$('installBanner'); if(b) b.style.display='none';
+    const b = $('installBanner'); if (b) b.style.display = 'none';
 }
-
+ 
 // ============================================================
 //  RED
 // ============================================================
@@ -683,25 +716,41 @@ function initNetworkListeners() {
         updateSyncUI('offline');
     });
 }
-
+ 
 // ============================================================
 //  UTILIDADES
 // ============================================================
 function escHtml(str) {
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    return String(str)
+        .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
-
+ 
 // ============================================================
 //  INIT
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
-    initToast(); LS.load(); initNav(); initModals();
-    initAddTask(); initTimerControls(); initNetworkListeners(); initPWA();
-    populateSelect(); updateConnectionBadge(); updateDashboard();
-
+    initDOMRefs();   // ← primero referencias al DOM
+    initToast();
+    LS.load();
+    initNav();
+    initModals();
+    initAddTask();
+    initTimerControls();
+    initNetworkListeners();
+    initPWA();
+    populateSelect();
+    updateConnectionBadge();
+    updateDashboard();
+ 
+    // Precargar voces del navegador
+    if (window.speechSynthesis) {
+        window.speechSynthesis.getVoices();
+    }
+ 
     const exportBtn = $('exportCsvBtn');
     if (exportBtn) exportBtn.addEventListener('click', exportCSV);
-
+ 
     if (STATE.sheetsUrl && navigator.onLine) {
         await syncFromSheets();
         await flushOfflineQueue();
